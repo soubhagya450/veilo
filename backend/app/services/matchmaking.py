@@ -23,6 +23,8 @@ class MatchmakingService:
             "timestamp": time.time(),
         })
         extensions.redis_client.rpush(QUEUE_KEY, entry)
+        # Prevent queue from ever persisting indefinitely if traffic halts
+        extensions.redis_client.expire(QUEUE_KEY, 300)
 
     def remove_from_queue(self, sid: str):
         """Remove any entries for this socket from the waiting queue."""

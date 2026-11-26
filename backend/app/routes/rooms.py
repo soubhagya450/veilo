@@ -1,9 +1,11 @@
 import secrets
 from flask import Blueprint, jsonify, request
+from app.services.moderation import is_ip_banned, record_failed_room_attempt
 from app.services.room_manager import room_manager
 from app.utils.room_codes import (
     generate_guest_alias,
     generate_session_token,
+    get_client_ip_hash,
     verify_session_token,
 )
 from app.utils.validators import validate_room_code
@@ -45,10 +47,19 @@ def get_session():
 @rooms_bp.route("/rooms/validate-code", methods=["POST"])
 def check_room_code():
     """Validate 8-character room code format and check room availability."""
+    ip_hash = get_client_ip_hash()
+    if is_ip_banned(ip_hash):
+        return jsonify({
+            "valid": False,
+            "available": False,
+            "message": "Too many failed attempts. Try again in 5 minutes.",
+        }), 429
+
     data = request.get_json(silent=True) or {}
     code = data.get("code", "")
 
     if not validate_room_code(code):
+        record_failed_room_attempt(ip_hash)
         return jsonify({
             "valid": False,
             "available": False,
@@ -57,10 +68,12 @@ def check_room_code():
 
     room_id = room_manager.get_room_by_code(code)
     if not room_id:
+        locked = record_failed_room_attempt(ip_hash)
+        msg = "Too many failed attempts. Locked out for 5 minutes." if locked else "Room not found or code expired."
         return jsonify({
             "valid": True,
             "available": False,
-            "message": "Room not found or code expired.",
+            "message": msg,
         }), 404
 
     members = room_manager.get_room_members(room_id)
